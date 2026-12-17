@@ -42,4 +42,4 @@ Create and activate a virtual environment, then install dependencies:
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install pandas pyarrow boto3
+python -m pip install -r requirements.txt
