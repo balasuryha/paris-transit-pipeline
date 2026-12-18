@@ -1,48 +1,54 @@
 from pathlib import Path
+import sys
+
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-source = Path("data/raw/IDFM-gtfs/stop_times.txt")
-output = Path("data/processed/stop_times")
+feed = Path(sys.argv[1])
+source = feed / "stop_times.txt"
+
+output = Path("data/processed") / feed.name
 output.mkdir(parents=True, exist_ok=True)
+
 parquet_file = output / "stop_times.parquet"
+partial_file = output / "stop_times.parquet.partial"
 
-columns = [
-    "trip_id",
-    "arrival_time",
-    "departure_time",
-    "stop_id",
-    "stop_sequence",
-]
+# Read all column names from the source file.
+columns = pd.read_csv(source, nrows=0).columns.tolist()
+schema = pa.schema([(column, pa.string()) for column in columns])
 
-writer = None
 total_rows = 0
 
 try:
-    for chunk in pd.read_csv(
-        source,
-        sep=",",
-        usecols=columns,
-        dtype=str,
-        chunksize=100_000,
-    ):
-        table = pa.Table.from_pandas(chunk, preserve_index=False)
+    with pq.ParquetWriter(
+        partial_file, schema, compression="snappy"
+    ) as writer:
 
-        if writer is None:
-            writer = pq.ParquetWriter(
-                parquet_file,
-                table.schema,
-                compression="snappy",
+        for chunk in pd.read_csv(
+            source,
+            dtype=str,
+            keep_default_na=False,
+            chunksize=100_000,
+        ):
+            table = pa.Table.from_pandas(
+                chunk,
+                schema=schema,
+                preserve_index=False,
             )
 
-        writer.write_table(table)
-        total_rows += len(chunk)
-        print(f"Converted {total_rows:,} rows")
+            writer.write_table(table)
+            total_rows += len(chunk)
+            print(f"Converted {total_rows:,} rows")
 
-finally:
-    if writer is not None:
-        writer.close()
+    partial_file.replace(parquet_file)
 
-print(f"Saved {total_rows:,} rows to {parquet_file}")
-print(f"Parquet size: {parquet_file.stat().st_size / (1024**3):.2f} GB")
+except Exception:
+    partial_file.unlink(missing_ok=True)
+    raise
+
+print(f"Saved {total_rows:,} rows")
+print(f"Columns: {len(columns)}")
+print(f"Column names: {columns}")
+print(f"Size: {parquet_file.stat().st_size / 1024**2:.2f} MB")
+print(f"Output: {parquet_file}")
